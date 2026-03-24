@@ -1,0 +1,41 @@
+{
+  "env": {
+    "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1"
+  },
+  "permissions": {
+    "allow": [
+      "Bash(rm:*)",
+      "Write",
+      "Edit",
+      "Bash(npm install:*)",
+      "Bash(npx vitest:*)",
+      "Bash(npx tsx:*)",
+      "Bash(for p:*)",
+      "Bash(do echo:*)",
+      "Read(//Users/jason/Developer/x-learn/programming-concepts/design-patterns/patterns/**)",
+      "Bash(done)",
+      "Bash(for f:*)",
+      "Read(//private/tmp/claude-501/-Users-jason-Developer-x-learn-programming-concepts-design-patterns/7562ac69-ba7c-4301-8eb9-7c55cf4028da/tasks/**)",
+      "Bash(sort find:*)",
+      "Bash(npm test:*)",
+      "Bash(npx tsc:*)",
+      "Bash(find /Users/jason/.claude -name *.md -path *design-pattern*)",
+      "Bash(find /Users/jason/.claude/plugins -name *.md)",
+      "Bash(for pattern:*)",
+      "Bash(osascript:*)",
+      "Bash(python3 -m json.tool)",
+      "Bash(do)",
+      "Bash(echo \"=== $pattern ===\")",
+      "Read(//Users/jason/Developer/x-learn/programming-concepts/design-patterns/patterns/$pattern/**)",
+      "Bash(git add:*)",
+      "Bash(git -C /Users/jason/Developer/x-learn/programming-concepts/design-patterns init)",
+      "Bash(git -C /Users/jason/Developer/x-learn/programming-concepts/design-patterns add .)",
+      "Bash(git -C /Users/jason/Developer/x-learn/programming-concepts/design-patterns status)",
+      "Bash(git -C /Users/jason/Developer/x-learn/programming-concepts/design-patterns diff --staged --stat)",
+      "Bash(git:*)"
+    ]
+  },
+  "preferences": {
+    "teammateMode": "tmux"
+  }
+}

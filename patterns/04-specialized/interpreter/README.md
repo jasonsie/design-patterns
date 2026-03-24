@@ -35,7 +35,7 @@ The Interpreter pattern addresses this by mapping the grammar of the language di
 
 ### Classification
 - **Category**: Behavioral
-- **Scope**: Object
+- **Scope**: Class (uses inheritance — each grammar rule is a subclass of AbstractExpression)
 - **Core principle**: Map each grammar rule to a class; build a composite tree; evaluate by traversing the tree recursively
 
 ### Structure

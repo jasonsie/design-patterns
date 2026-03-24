@@ -2,8 +2,8 @@
 
 ## Design Scenario (設計情境)
 
-> **EN**: Your REST API client must construct `HttpRequest` objects that can have headers, query params, a body, authentication, and a timeout — all optional except the URL. How do you avoid a 7-parameter constructor where callers pass `undefined` for every field they don't need, and how do you encode common configurations (authenticated GET, public GET, authenticated POST) so they don't have to be repeated at every call site?
-> **中文**: 你的 REST API 客戶端需要建構可帶有 headers、查詢參數、body、認證和超時的 `HttpRequest` 物件，除 URL 外其餘皆為選填。如何避免每個呼叫端都傳入大量 `undefined` 的七參數建構式，並且將常用組合（已驗證的 GET、公開 GET、已驗證的 POST）封裝起來，避免到處重複？
+> **EN**: You are building a document export pipeline that must convert a single rich-text source into three output formats: plain ASCII text, a LaTeX document, and an interactive text widget. The parsing logic is identical for all three — only the assembly of the output differs. How do you design this so adding a fourth output format requires zero changes to the parser?
+> **中文**: 你正在建立一個文件匯出管道，必須將同一份 RTF 原始碼轉換成三種輸出格式：純 ASCII 文字、LaTeX 文件和互動式文字元件。三者的解析邏輯完全相同，僅輸出的組裝方式不同。你如何設計，使新增第四種輸出格式時完全不需修改解析器？
 
 ---
 
@@ -11,37 +11,34 @@
 
 ### Core Problem
 
-A naive implementation represents a request as a constructor call:
+A naive document exporter bakes the output format into the parser. Every time the format logic is invoked (`convertChar()`, `convertFont()`, `convertParagraph()`), it writes directly to a specific output structure. Adding a second output format means either duplicating the parser or cluttering it with conditionals:
 
 ```typescript
-// Telescoping constructor — which argument is which?
-const req = new HttpRequest(
-  'https://api.example.com/orders', // url
-  'POST',                           // method
-  { 'Accept': 'application/json' }, // headers
-  undefined,                        // params — not needed here, but must be passed
-  { item: 'Widget', qty: 1 },       // body
-  { type: 'bearer', token: TOKEN }, // auth
-  15_000,                           // timeoutMs
-);
+// Without Builder — format logic bleeds into parsing
+function parseRTF(doc: string, format: 'ascii' | 'latex' | 'widget'): unknown {
+  for (const token of tokenize(doc)) {
+    if (format === 'ascii') { /* ... */ }
+    else if (format === 'latex') { /* ... */ }
+    else if (format === 'widget') { /* ... */ }
+  }
+}
 ```
 
-The problem compounds as features grow. Adding a `retryPolicy` parameter breaks every existing call. Callers have no named, self-documenting steps — they must remember the positional order. A related class that needs four of the seven fields still has to pass three `undefined` values. Tests become cluttered with noise.
+Adding a fourth format (`'html'`) means reopening and retesting the parser. The GoF Builder pattern solves this by decoupling the parsing algorithm (the Director) from the assembly of the output (the ConcreteBuilder). The same Director calls `convertCharacter()`, `convertFontChange()`, and `convertParagraph()` on any Builder — each ConcreteBuilder accumulates those calls into a structurally different Product.
 
-The Builder pattern solves this by replacing the monolithic constructor with a **step-by-step construction protocol**. Each step is a named method — `withUrl()`, `withBody()`, `withAuth()` — and only relevant steps need to be called. The terminal `build()` method assembles and validates the immutable Product. The Director (here: `ApiClient`) encodes the most common multi-step sequences so callers never repeat them.
+This is the defining characteristic the GoF emphasizes: **different ConcreteBuilders produce structurally different Products** from the same sequence of Director calls. `GetASCIIText()` returns a `string`. `GetTeXText()` returns a `TeXDocument`. `GetTextWidget()` returns a DOM node. There is no common Product supertype — the client knows which builder it configured, so it knows which product to retrieve.
 
 ### When to Use This Pattern
-- An object has many optional configuration fields and a monolithic constructor becomes unreadable
-- The same construction process should be reusable across different configurations (e.g., authenticated vs. public requests)
-- You want to enforce validation at construction time (`build()` can throw, `new` cannot easily)
-- You need to produce immutable Products — the Builder accumulates mutable state, `build()` freezes it
-- The object has a complex assembly order (e.g., `withBody()` should auto-set `Content-Type` before the Product is built)
+- The algorithm for creating a complex object should be independent of the parts that make up the object and how they are assembled
+- The construction process must allow different representations for the object being constructed — each representation may have a different structure
+- You want to isolate construction logic (parsing, traversal) from representation logic (formatting, rendering)
+- The same step sequence (buildPart A, buildPart B, buildPart C) should be reusable across multiple builders that produce structurally different Products
 
 ### When NOT to Use It
-- The object has two or three parameters — use a plain options object `{ url, method, headers }` instead
-- All fields are required — a regular constructor with named parameters is cleaner
-- The construction process does not vary and there is only one kind of Product — an object literal is simpler
-- Performance is critical and the allocation of a builder object per request is measurable overhead
+- All configurations produce the same Product type — use a fluent options builder (a simpler variant) instead
+- The object has only a few optional fields — a plain options object `{ url, method, headers? }` is simpler and has less indirection
+- The construction process is not reusable — if only one ConcreteBuilder will ever exist, the Director adds no value
+- Performance is critical — each build invocation allocates at least a builder and a director; measure before applying
 
 ---
 
@@ -50,85 +47,90 @@ The Builder pattern solves this by replacing the monolithic constructor with a *
 ### Classification
 - **Category**: Creational
 - **Scope**: Object
-- **Core principle**: Separate construction from representation — the same builder protocol assembles different Products depending on which steps are invoked and in what order
+- **Core principle**: Separate the construction algorithm (Director) from the representation assembly (Builder) — the same parsing pass produces structurally different outputs by swapping the ConcreteBuilder
 
 ### Structure
 
 ```
-┌────────────────────────────────────┐
-│            ApiClient               │
-│  (Director)                        │
-│────────────────────────────────────│
-│ + buildAuthenticatedRequest()      │
-│ + buildPublicRequest()             │
-│ + buildPostRequest()               │
-└──────────────┬─────────────────────┘
-               │ creates and directs
-               ▼
-   ┌───────────────────────────┐
-   │  <<interface>>            │
-   │  RequestBuilder           │
-   │───────────────────────────│
-   │ + withUrl(url): this      │
-   │ + withMethod(m): this     │
-   │ + withHeaders(h): this    │
-   │ + withParams(p): this     │
-   │ + withBody(b): this       │
-   │ + withAuth(a): this       │
-   │ + withTimeout(t): this    │
-   │ + build(): HttpRequest    │
-   └───────────────┬───────────┘
-                   △ implements
-                   │
-   ┌───────────────────────────┐
-   │   HttpRequestBuilder      │
-   │  (ConcreteBuilder)        │
-   │───────────────────────────│
-   │ - _url: string            │
-   │ - _method: HttpMethod     │
-   │ - _headers: Record<k,v>   │
-   │ - _params: Record<k,v>    │
-   │ - _body: unknown          │
-   │ - _auth: AuthConfig?      │
-   │ - _timeoutMs: number      │
-   │───────────────────────────│
-   │ + withUrl(): this         │
-   │ + withMethod(): this      │
-   │ + withHeaders(): this     │
-   │ + withParams(): this      │
-   │ + withBody(): this        │
-   │ + withAuth(): this        │
-   │ + withTimeout(): this     │
-   │ + build(): HttpRequest    │ ──────▶ ┌──────────────────┐
-   └───────────────────────────┘         │   HttpRequest    │
-                                         │  (Product)       │
-                                         │──────────────────│
-                                         │ readonly url      │
-                                         │ readonly method   │
-                                         │ readonly headers  │
-                                         │ readonly params   │
-                                         │ readonly body     │
-                                         │ readonly auth     │
-                                         │ readonly timeout  │
-                                         └──────────────────┘
+  ┌───────────────────────────┐
+  │         Director          │
+  │  (RTFReader / MazeGame)   │
+  │───────────────────────────│
+  │ - builder: Builder        │
+  │───────────────────────────│
+  │ + setBuilder(b): void     │
+  │ + construct(): void       │  ◇────────────────────►
+  └───────────────────────────┘                         │
+                                               ┌────────────────────┐
+                                               │  «interface»       │
+                                               │  Builder           │
+                                               │  (TextConverter)   │
+                                               │────────────────────│
+                                               │ + convertCharacter │
+                                               │   (char): void     │
+                                               │ + convertFontChange│
+                                               │   (font): void     │
+                                               │ + convertParagraph │
+                                               │   (): void         │
+                                               └────────────────────┘
+                                                        △
+                              ┌─────────────────────────┼────────────────────────┐
+                              │                         │                        │
+              ┌───────────────────────┐  ┌───────────────────────┐  ┌────────────────────────┐
+              │   ASCIIConverter      │  │    TeXConverter       │  │  TextWidgetConverter   │
+              │  (ConcreteBuilder 1)  │  │  (ConcreteBuilder 2)  │  │  (ConcreteBuilder 3)   │
+              │───────────────────────│  │───────────────────────│  │────────────────────────│
+              │ + convertCharacter()  │  │ + convertCharacter()  │  │ + convertCharacter()   │
+              │ + convertFontChange() │  │ + convertFontChange() │  │ + convertFontChange()  │
+              │ + convertParagraph()  │  │ + convertParagraph()  │  │ + convertParagraph()   │
+              │ + getASCIIText()      │  │ + getTeXText()        │  │ + getTextWidget()      │
+              └──────────┬────────────┘  └──────────┬────────────┘  └───────────┬────────────┘
+                         │                          │                            │
+                         ▼                          ▼                            ▼
+                   ┌───────────┐          ┌──────────────┐            ┌──────────────────┐
+                   │ ASCIIText │          │  TeXDocument │            │   TextWidget     │
+                   │ (Product) │          │   (Product)  │            │   (Product)      │
+                   └───────────┘          └──────────────┘            └──────────────────┘
 ```
 
 ### Participants
-| Role | Class | Description |
-|------|-------|-------------|
-| Builder | `RequestBuilder` | Declares the step-by-step construction protocol as an interface. Each method returns `this` for fluent chaining. |
-| ConcreteBuilder | `HttpRequestBuilder` | Implements `RequestBuilder` by accumulating mutable state in private fields. `build()` assembles the immutable Product. |
-| Director | `ApiClient` | Encodes reusable multi-step build sequences (`buildAuthenticatedRequest`, `buildPublicRequest`, `buildPostRequest`). Optional — clients can use the builder directly. |
-| Product | `HttpRequest` | The complex object being constructed. Immutable (frozen) — all fields are `readonly`. Produced only by `build()`. |
+| Role | Class (GoF example) | Description |
+|------|---------------------|-------------|
+| Builder | `TextConverter` | Declares the abstract interface for creating parts of a Product object — one method per token type the Director may encounter |
+| ConcreteBuilder | `ASCIIConverter`, `TeXConverter`, `TextWidgetConverter` | Implements the Builder interface by accumulating state into a specific representation. Provides `GetResult()` (typed per builder) to retrieve the finished Product |
+| Director | `RTFReader` | Constructs the object using the Builder interface. Knows the construction sequence (parse loop) but knows nothing about the Product's internal structure |
+| Product | `ASCIIText`, `TeXText`, `TextWidget` | The complex object under construction. Products built by different ConcreteBuilders have so little in common they do not share a common interface |
 
 ### Collaborations
 
-1. The client (or Director) creates an `HttpRequestBuilder` instance.
-2. The client calls step methods — each returns `this` to allow chaining.
-3. The client calls `build()` — the builder validates required fields, assembles the `HttpRequest`, and freezes all nested objects.
-4. The client uses the immutable `HttpRequest`. The builder is discarded.
+1. The client creates a ConcreteBuilder and passes it to the Director.
+2. The Director calls `construct()`, which internally calls `buildPart()` methods on the builder for each step of the construction algorithm.
+3. The builder handles each request, accumulating state into its internal representation.
+4. The client retrieves the Product directly from the builder (`getASCIIText()`, `getTeXText()`, etc.) — not from the Director.
 
-The Director shortens this: the client calls `client.buildAuthenticatedRequest('/orders')` and receives the fully-assembled Product without touching the builder at all. Internally the Director runs steps 1–3.
+The interaction diagram:
+```
+aClient        aDirector        aConcreteBuilder
+   │                │                  │
+   │ new ConcreteBuilder               │
+   │──────────────────────────────────►│
+   │                │                  │
+   │ new Director(aConcreteBuilder)    │
+   │───────────────►│                  │
+   │                │                  │
+   │ construct()    │                  │
+   │───────────────►│                  │
+   │                │ buildPartA()     │
+   │                │─────────────────►│
+   │                │ buildPartB()     │
+   │                │─────────────────►│
+   │                │ buildPartC()     │
+   │                │─────────────────►│
+   │                │                  │
+   │ getResult()    │                  │
+   │──────────────────────────────────►│
+   │◄──────────────────────────────────│ Product
+```
 
 ---
 
@@ -137,43 +139,45 @@ The Director shortens this: the client calls `client.buildAuthenticatedRequest('
 ### Core Interfaces (TypeScript)
 
 ```typescript
-type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
-
-type AuthConfig =
-  | { type: 'bearer'; token: string }
-  | { type: 'basic'; username: string; password: string }
-  | { type: 'api-key'; header: string; key: string };
-
-// The Product — produced exclusively by build()
-interface HttpRequest {
-  readonly url: string;
-  readonly method: HttpMethod;
-  readonly headers: Readonly<Record<string, string>>;
-  readonly params: Readonly<Record<string, string>>;
-  readonly body: unknown | undefined;
-  readonly auth: AuthConfig | undefined;
-  readonly timeoutMs: number;
+// The Builder interface — one method per document token type
+interface DocumentBuilder {
+  convertCharacter(char: string): void;
+  convertFontChange(font: FontSpec): void;
+  convertParagraph(): void;
 }
 
-// The Builder interface — the construction protocol
-interface RequestBuilder {
-  withUrl(url: string): this;
-  withMethod(method: HttpMethod): this;
-  withHeaders(headers: Record<string, string>): this;
-  withParams(params: Record<string, string>): this;
-  withBody(body: unknown): this;
-  withAuth(auth: AuthConfig): this;
-  withTimeout(timeoutMs: number): this;
-  build(): HttpRequest;
+// FontSpec — passed to convertFontChange by the Director
+interface FontSpec {
+  family: string;
+  sizePt: number;
+  bold: boolean;
+  italic: boolean;
+}
+
+// ASCIIConverter Product — a flat string
+type ASCIIText = string;
+
+// TeXConverter Product — a structured document object
+interface TeXDocument {
+  preamble: string;
+  body: string;
+  packages: string[];
+}
+
+// TextWidgetConverter Product — a DOM-like node tree
+interface TextWidgetNode {
+  type: 'root' | 'paragraph' | 'span';
+  children: TextWidgetNode[];
+  text?: string;
+  style?: Partial<CSSStyleDeclaration>;
 }
 ```
 
 ### Type Relationships
-
-- `HttpRequest` is the **Product** — immutable value object, no behavior
-- `RequestBuilder` is the **interface** — declares the step protocol
-- `HttpRequestBuilder` **implements** `RequestBuilder` with mutable private state
-- `ApiClient` **composes** `HttpRequestBuilder` — the Director creates and configures builders internally
+- `DocumentBuilder` is the **interface** — declares the step protocol, no implementation
+- `ASCIIConverter`, `TeXConverter`, `TextWidgetConverter` each **implement** `DocumentBuilder` independently
+- Products (`ASCIIText`, `TeXDocument`, `TextWidgetNode`) share **no common type** — the client knows which builder it configured and retrieves the typed product directly
+- `RTFReader` (Director) **composes** a `DocumentBuilder` reference — it never depends on the concrete type
 
 ---
 
@@ -182,62 +186,47 @@ interface RequestBuilder {
 ### Public API
 
 ```typescript
-// Option 1: Direct builder usage
-const req = new HttpRequestBuilder()
-  .withUrl('https://api.example.com/orders')
-  .withMethod('POST')
-  .withAuth({ type: 'bearer', token: 'tok-xyz' })
-  .withBody({ item: 'Widget', qty: 2 })
-  .withTimeout(15_000)
-  .build();
+// Usage: configure the Director with the desired ConcreteBuilder
+const asciiConverter = new ASCIIConverter();
+const reader = new RTFReader(asciiConverter);
+reader.parseRTF(rtfSource);
+const plainText: string = asciiConverter.getASCIIText();
 
-// Option 2: Director — predefined configurations
-const client = new ApiClient('https://api.example.com', 'tok-xyz');
-const authGet  = client.buildAuthenticatedRequest('/orders');
-const pubGet   = client.buildPublicRequest('/status');
-const authPost = client.buildPostRequest('/orders', { item: 'Widget', qty: 2 });
+// Swap the builder — Director is unchanged
+const texConverter = new TeXConverter();
+reader.setBuilder(texConverter);
+reader.parseRTF(rtfSource);
+const texDoc: TeXDocument = texConverter.getTeXText();
 
-// Option 3: Functional builder — immutable, safe to branch
-const base = createRequest()
-  .withUrl('https://api.example.com/search')
-  .withHeaders({ Accept: 'application/json' })
-  .withParams({ q: 'typescript' });
-
-const page1 = base.withParams({ page: '1' }).build(); // base unchanged
-const page2 = base.withParams({ page: '2' }).build(); // independent Product
+// Functional variant — each step call is a pure transformation
+const result = buildDocument(rtfSource, asciiStrategy);
 ```
 
 ### Extension Points
 
-To add a new concrete builder (e.g., one that signs requests with HMAC):
+To add a new output format (e.g., HTML), implement `DocumentBuilder`:
 
 ```typescript
-class SignedRequestBuilder implements RequestBuilder {
-  private inner = new HttpRequestBuilder();
-  private signingKey = '';
+class HTMLConverter implements DocumentBuilder {
+  private html = '';
 
-  withSigningKey(key: string): this { this.signingKey = key; return this; }
-
-  withUrl(url: string): this { this.inner.withUrl(url); return this; }
-  // ... delegate all other steps to this.inner ...
-
-  build(): HttpRequest {
-    const req = this.inner.build();
-    const signature = hmacSign(req, this.signingKey);
-    // Return a new frozen object with the added X-Signature header
-    return Object.freeze({ ...req, headers: { ...req.headers, 'X-Signature': signature } });
+  convertCharacter(char: string): void {
+    this.html += char === '<' ? '&lt;' : char === '>' ? '&gt;' : char;
+  }
+  convertFontChange(font: FontSpec): void {
+    const style = font.bold ? 'font-weight:bold;' : '';
+    this.html += `<span style="${style}">`;
+  }
+  convertParagraph(): void {
+    this.html += '</p><p>';
+  }
+  getHTMLText(): string {
+    return `<p>${this.html}</p>`;
   }
 }
 
-// Usage — same step API, different Product
-const signed = new SignedRequestBuilder()
-  .withUrl('https://secure.example.com/transfer')
-  .withMethod('POST')
-  .withSigningKey('sk-hmac-secret')
-  .build();
+// The Director (RTFReader) and all other builders remain unchanged
 ```
-
-The Director and all callers remain unchanged — they depend on the `RequestBuilder` interface.
 
 ---
 
@@ -245,40 +234,37 @@ The Director and all callers remain unchanged — they depend on the `RequestBui
 
 ### Consequences (Trade-offs)
 
-From GoF (Builder, pp. 110–116):
+From GoF Builder, pp. 106–107 (actual PDF pp. 143–144):
 
-1. **Lets you vary a Product's internal representation.** The Director uses the same `RequestBuilder` interface but could direct different ConcreteBuilders (e.g., `HttpRequestBuilder` vs. `GraphQLRequestBuilder`) to produce structurally different Products from the same sequence of named steps.
-2. **Isolates code for construction and representation.** The Director only knows the abstract `RequestBuilder`. Callers only know the immutable `HttpRequest`. Neither knows about the builder's internal mutable state. This separation makes each independently testable.
-3. **Finer control over the construction process.** Unlike creational patterns that produce the Product in a single call, the Builder constructs step by step. This allows the Director to interleave conditional logic between steps — something impossible with a single constructor.
-4. **The Product must be assembled before it's usable.** The builder accumulates partial state that is invalid mid-construction. If the Product escapes before `build()`, it may be inconsistent. Mitigation: make the Product's constructor package-private and only accessible from the builder.
+1. **It lets you vary a product's internal representation.** The Builder object provides the Director with an abstract interface for constructing the product. The interface lets the builder hide the representation and internal structure of the product. To change the product's internal representation, define a new kind of builder.
+2. **It isolates code for construction and representation.** The Builder pattern improves modularity by encapsulating the way a complex object is constructed and represented. Clients needn't know anything about the classes that define the product's internal structure; such classes don't appear in Builder's interface. Each ConcreteBuilder contains all the code to create and assemble a particular kind of product — the code is written once; then different Directors can reuse it.
+3. **It gives you finer control over the construction process.** Unlike creational patterns that construct products in one shot, the Builder pattern constructs the product step by step under the Director's control. Only when the product is finished does the Director retrieve it from the builder. Hence the Builder interface reflects the process of constructing the product more than other creational patterns.
 
 ### TypeScript-Specific Considerations
 
-- **`return this` with `this` return type**: TypeScript's `this` return type enables safe subtype chaining. A subclass of `HttpRequestBuilder` can add methods (`withSigningKey()`) and chain them with inherited methods — the chain returns the subclass type, not the parent type. This is a key advantage over returning the concrete class directly.
-- **Immutable functional variant**: The `createRequest()` functional builder demonstrates *persistent* (immutable) data structures — each step returns a new builder holding a new config record. This allows pre-built base configurations to be safely reused and branched without cloning or resetting.
-- **Options object vs. Builder**: For objects with 4+ optional fields, a plain options object `{ url, method, headers?, params?, body?, auth?, timeoutMs? }` is a valid simpler alternative. The Builder adds value when: (a) some steps have side effects (auto-set headers on `withBody()`), (b) the Director needs to call steps conditionally, or (c) the Product must be validated before assembly.
-- **Validation at `build()` time**: Constructors cannot throw in TypeScript without making the type unsound (the variable is typed as `T` but holds `undefined`). `build()` is a factory method — it can throw synchronously and the caller handles it. This is the idiomatic way to validate at construction time.
+- **No shared Product interface**: The GoF explicitly states products built by different ConcreteBuilders have so little in common that a common parent class is rarely worth it. In TypeScript, `getASCIIText(): string` and `getTeXText(): TeXDocument` have different return types — embrace this with typed retrieval methods on each ConcreteBuilder class (not on the Builder interface).
+- **Functional variant**: The Builder pattern's step-accumulation can be expressed as a function that takes a "build strategy" (an object of converter functions) and returns the assembled Product. This composes well with TypeScript generics: `buildDocument<T>(source, strategy: BuildStrategy<T>): T`.
+- **Empty methods as default**: The GoF notes that in C++, build methods are intentionally not pure virtual — they default to no-ops. In TypeScript, use a default no-op abstract base class so ConcreteBuilders only override the steps they care about. An `ASCIIConverter` ignores `convertFontChange()` entirely.
+- **Reset between builds**: If the Director calls `construct()` multiple times, the builder may need a `reset()` method to clear accumulated state. Alternatively, create a new builder instance per build cycle.
 
 ### Real-World Usage in the Wild
 
-- **`axios` request config builders**: While Axios uses a plain config object, many wrapper libraries build on top with a builder-style API — each method returns the builder instance and `send()` or `execute()` acts as `build()`. The pattern is ubiquitous in HTTP client wrappers.
-- **`@aws-sdk/client-s3` — `PutObjectCommand`**: AWS SDK v3 commands are constructed via a config object (a degenerate builder), but the SDK also exposes `RequestPresigner.presign(command, options)` where `options` is assembled via builder-style option chains. The `S3RequestPresignerOptions` builder lets callers set `expiresIn`, `unhoistableHeaders`, and `signingDate` independently.
-- **Kotlin's `OkHttp` `Request.Builder`**: The canonical real-world Builder example in JVM ecosystems. `Request.Builder().url(url).method("POST", body).header("Accept", "application/json").build()` is used in millions of Android apps. The pattern is so natural for HTTP requests that it became the standard library API.
-- **SQL query builders (`kysely`, `knex`, `drizzle`)**: Every SQL query builder implements the Builder pattern. `db.selectFrom('users').where('id', '=', 1).select(['name', 'email']).limit(10).execute()` builds a `CompiledQuery` (the Product) through a sequence of named steps. The Director equivalent is a repository layer that encodes common query patterns.
-- **Jest's `expect` chain**: `expect(val).not.toEqual(other)` is a degenerate Builder — `expect()` returns a builder, `.not` modifies state, `.toEqual()` is the terminal method that assembles and evaluates the assertion.
+- **`@babel/parser` + visitors**: Babel's AST builder is a Director. Different visitors (ConcreteBuilders) accumulate nodes into different representations — one builds a type-annotated AST, another builds a source-map, a third builds a minified output — all from the same parse traversal.
+- **SQL query builders (`kysely`, `knex`, `drizzle`)**: `db.selectFrom('users').where(...).select([...]).limit(10)` — each chained call is a `buildPart()`. `execute()` is `getResult()`. Different "dialects" (PostgreSQL, MySQL, SQLite) are ConcreteBuilders; the query construction logic is the Director.
+- **`OkHttp` `Request.Builder` (Android/JVM)**: The canonical production Builder example. `Request.Builder().url(url).method("POST", body).header("Accept", "json").build()` — used in hundreds of millions of Android apps. The `.build()` call corresponds to GoF's `GetResult()`.
+- **React's test renderer vs. DOM renderer**: When React traverses a component tree (Director), it dispatches lifecycle calls to either the DOM renderer or the test renderer (two ConcreteBuilders). The output types are different — a real DOM tree vs. a JSON snapshot — but the traversal algorithm is identical.
+- **`webpack` module graph builder**: webpack's `Compiler` acts as Director, traversing the module dependency graph. Different `OutputPlugin` implementations are ConcreteBuilders that assemble the same traversal into different bundle formats (ESM chunks, CommonJS, IIFE).
 
 ### Related Patterns
 | Pattern | Relationship | Notes |
 |---------|-------------|-------|
-| Abstract Factory | Complement | Abstract Factory creates *families* of related objects. Builder constructs a single *complex* object step by step. Use Abstract Factory to select which ConcreteBuilder to use; use Builder to construct the Product. |
-| Factory Method | Related | Factory Method creates objects in a single call; Builder accumulates state across multiple calls. Factory Method is for Products whose construction is straightforward; Builder is for Products with many optional, composable parts. |
-| Prototype | Alternative | Prototype clones an existing object to produce new instances with slight variations. If the Product can be cloned and then mutated, Prototype may be simpler. Builder is better when construction order matters or when intermediate states are invalid. |
-| Composite | Complement | Builder is often used to construct Composite trees. Each `with*()` step adds a node; `build()` assembles the final tree. AST builders, DOM builders, and query builders all combine Builder with Composite. |
-| Fluent Interface | Implementation | The `return this` method chaining technique is the implementation mechanism for the Builder's step API. Fluent Interface is the "how"; Builder is the "what". Not all fluent interfaces are Builders (e.g., `Array.filter().map()` is not a Builder). |
+| Abstract Factory | similar structure, different intent | Abstract Factory also constructs complex objects but emphasizes *families* of related products. Builder focuses on constructing a *single complex object step by step*. Builder returns the product as a final step; Abstract Factory returns it immediately. |
+| Composite | often used with | A Composite is what the builder often builds. Each `buildPart()` call adds a node to the tree; `getResult()` returns the assembled Composite. AST builders, DOM builders, and query builders all combine Builder with Composite. |
+| Factory Method | related | Factory Method creates objects in a single call. Builder accumulates state across multiple calls. Use Factory Method to select which ConcreteBuilder to supply to the Director. |
 
 ### Key Design Insights
 
-1. **`build()` is not optional.** The pattern's invariant is that the Product is only produced at `build()` time. If steps could partially produce a valid Product, callers would skip `build()` and the validation guarantee is lost. Enforce this by making `HttpRequest`'s constructor private (or by not exposing it at all — as an interface, it has no constructor).
-2. **Directors are optional but valuable.** The GoF book says "the Director is not required" — clients can drive the builder directly. Add a Director when you find yourself repeating the same 5-step chain in 3+ places. The Director is the "application-layer" extraction of a common build sequence.
-3. **Mutable builder, immutable Product.** The ConcreteBuilder's internal fields are mutable by design — that is how steps accumulate state. The Product must be immutable — freeze all nested objects in `build()`. This distinction is the pattern's core discipline.
-4. **Common mistake — using the builder as a DTO.** A builder that is passed to functions (instead of the Product it builds) breaks the separation. Once `build()` is called, discard the builder. If you need to clone or modify a Product, create a new builder and start again — or add a static `from(req: HttpRequest): HttpRequestBuilder` factory.
+1. **The Director does not retrieve the Product — the client does.** After calling `director.construct()`, the client calls `builder.getASCIIText()` (or whichever typed retrieval method). The Director never touches the Product. This is why Products need not share a common interface — the client already knows which builder type it created.
+2. **ConcreteBuilders produce structurally different Products.** This is the most important GoF insight. In the HTTP request variant (one ConcreteBuilder, one Product type), the pattern degenerates into a fluent builder. The full power emerges when multiple ConcreteBuilders each assemble the same Director step calls into fundamentally different representations.
+3. **Empty methods as opt-in participation.** An `ASCIIConverter` ignores font changes — that step is a no-op. The Builder interface must cover all possible steps; each ConcreteBuilder only implements the steps relevant to its representation. This is the GoF's "operations do nothing by default" rule.
+4. **Common mistake: conflating Builder with fluent/options builders.** `new Request().setUrl().setMethod().build()` is often called "the Builder pattern" but it is actually the *telescoping constructor* fix using method chaining. True GoF Builder requires a Director that drives the construction and multiple ConcreteBuilders that produce different Products.

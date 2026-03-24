@@ -402,4 +402,9 @@ async function demo(): Promise<void> {
   console.log('═══════════════════════════════════════════════════════');
 }
 
-demo().catch(console.error);
+// Run demo only when executed directly (not when imported by tests or examples)
+const isMain = process.argv[1]?.endsWith('interpreter.ts') ||
+               process.argv[1]?.endsWith('interpreter.js');
+if (isMain) {
+  demo().catch(console.error);
+}

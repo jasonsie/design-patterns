@@ -2,7 +2,7 @@
  * Interpreter Pattern — Real-World Example
  * Domain: Search Query DSL (Project Issue Tracker)
  *
- * Run: npx tsx patterns/interpreter/examples/search-dsl/index.ts
+ * Run: npx tsx patterns/04-specialized/interpreter/examples/search-dsl/index.ts
  *
  * ─────────────────────────────────────────────────────────────────────────────
  * THE PROBLEM (without Interpreter):

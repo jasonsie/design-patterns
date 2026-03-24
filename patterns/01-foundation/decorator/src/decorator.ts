@@ -274,9 +274,9 @@ export function pipe(...middlewares: LoggerMiddleware[]): (base: Logger) => Logg
     middlewares.reduceRight((acc, mw) => mw(acc), base);
 }
 
-// ─── Demo ─────────────────────────────────────────────────────────────────────
+// ─── Demo (not auto-executed — run via examples/) ────────────────────────────
 
-function demo(): void {
+export function demo(): void {
   console.log('═══════════════════════════════════════════════════════');
   console.log('  Decorator Pattern Demo — Logger Domain');
   console.log('═══════════════════════════════════════════════════════');
@@ -335,5 +335,3 @@ function demo(): void {
   console.log('  Zero class explosion: 5 decorators cover 2^5 combinations.');
   console.log('═══════════════════════════════════════════════════════');
 }
-
-demo();

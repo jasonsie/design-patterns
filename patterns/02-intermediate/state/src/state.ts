@@ -467,4 +467,8 @@ async function demo(): Promise<void> {
   console.log('═══════════════════════════════════════════════════════');
 }
 
-demo().catch(console.error);
+// Only run the demo when this file is executed directly (not when imported by tests)
+const isMain = process.argv[1]?.endsWith('state.ts') || process.argv[1]?.endsWith('state.js');
+if (isMain) {
+  demo().catch(console.error);
+}

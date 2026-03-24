@@ -5,7 +5,7 @@
  * Entry point for the image-editor scenario.
  *
  * Run with:
- *   npx tsx patterns/memento/examples/image-editor/index.ts
+ *   npx tsx patterns/03-advanced/memento/examples/image-editor/index.ts
  *
  * Demonstrates the full Memento workflow across five phases:
  *   1. Build up a multi-layer composition (Originator mutates state)

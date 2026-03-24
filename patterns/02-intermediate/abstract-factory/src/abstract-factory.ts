@@ -577,5 +577,14 @@ async function demo(): Promise<void> {
   console.log('═══════════════════════════════════════════════════════');
 }
 
-// Run the demo when executed directly
-demo().catch(console.error);
+// Run the demo only when executed directly (not when imported by vitest or other modules)
+import { fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const isMain = process.argv[1] === __filename ||
+  // tsx resolves to the .ts file, not the compiled .js
+  process.argv[1]?.endsWith('abstract-factory.ts');
+
+if (isMain) {
+  demo().catch(console.error);
+}

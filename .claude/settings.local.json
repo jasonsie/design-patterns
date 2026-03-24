@@ -32,10 +32,15 @@
       "Bash(git -C /Users/jason/Developer/x-learn/programming-concepts/design-patterns add .)",
       "Bash(git -C /Users/jason/Developer/x-learn/programming-concepts/design-patterns status)",
       "Bash(git -C /Users/jason/Developer/x-learn/programming-concepts/design-patterns diff --staged --stat)",
-      "Bash(git:*)"
+      "Bash(git:*)",
+      "mcp__serena__check_onboarding_performed",
+      "mcp__serena__onboarding",
+      "mcp__serena__list_dir",
+      "mcp__serena__write_memory"
     ]
   },
   "preferences": {
-    "teammateMode": "tmux"
+    "teammateMode": "tmux",
+    "tmuxSplitPanes": "true"
   }
 }

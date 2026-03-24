@@ -2,8 +2,9 @@
 
 ## Design Scenario (設計情境)
 
-> **EN**: You have a growing Shape hierarchy (Circle, Rectangle, Triangle) that must render in multiple ways (SVG, Canvas, WebGL). Using inheritance creates a class explosion: CircleSVG, CircleCanvas, CircleWebGL, RectangleSVG, RectangleCanvas… Adding a new renderer requires subclassing every shape; adding a new shape requires subclassing for every renderer. Bridge decouples the abstraction (Shape) from the implementation (Renderer) so both can grow independently.
-> **中文**: 你有一個持續增長的 Shape 層級（Circle、Rectangle、Triangle），需要以多種方式渲染（SVG、Canvas、WebGL）。繼承導致類別爆炸：CircleSVG、CircleCanvas、CircleWebGL、RectangleSVG、RectangleCanvas… 新增一個 Renderer 需要對每個 Shape 建立子類別；新增一個 Shape 需要對每個 Renderer 建立子類別。Bridge 將抽象（Shape）和實作（Renderer）解耦，讓兩者可以獨立演化。
+> **EN**: You're building a cross-platform UI component library. Components like `Button`, `Checkbox`, and `Modal` must render on three platforms — browser DOM, React Native, and a server-side HTML string renderer. Each platform has a completely different drawing API. Adding a new component today requires implementing it three times; adding a new platform requires updating every component. The two dimensions keep colliding. How do you architect this so each side can grow independently?
+>
+> **中文**: 你正在建立一個跨平台 UI 元件庫。`Button`、`Checkbox`、`Modal` 等元件必須在三個平台上渲染——瀏覽器 DOM、React Native 和伺服器端 HTML 字串渲染器。每個平台有完全不同的繪圖 API。今天新增一個元件需要實作三次；新增一個平台需要更新每個元件。這兩個維度不斷衝突。你如何設計架構，讓兩端可以獨立演化？
 
 ---
 
@@ -11,51 +12,51 @@
 
 ### Core Problem
 
-You have two orthogonal dimensions of variation: **what** you're drawing (shape geometry) and **how** you're drawing it (rendering backend). When you model both via inheritance, they collapse into a single hierarchy that must account for every combination:
+You have two orthogonal dimensions of variation: **what** you're drawing (component abstraction) and **how** you're drawing it (platform implementation). When both dimensions are modelled via a single inheritance hierarchy, they produce a combinatorial explosion:
 
 ```
-Without Bridge:
-  Shape
-  ├── CircleSVG
-  ├── CircleCanvas
-  ├── CircleWebGL
-  ├── RectangleSVG
-  ├── RectangleCanvas
-  ├── RectangleWebGL
-  ├── TriangleSVG
-  ├── TriangleCanvas
-  └── TriangleWebGL   ← 9 classes for 3×3
+Without Bridge (inheritance explosion):
+  UIComponent
+  ├── ButtonDOM
+  ├── ButtonNative
+  ├── ButtonSSR
+  ├── CheckboxDOM
+  ├── CheckboxNative
+  ├── CheckboxSSR
+  ├── ModalDOM
+  ├── ModalNative
+  └── ModalSSR   ← 9 classes for 3×3
 ```
 
-Adding a fourth renderer (e.g., PDF) requires three new classes. Adding a fourth shape requires three new classes. The hierarchy grows as N × M.
+Adding a fourth platform (e.g., terminal TUI) requires three new classes. Adding a fourth component requires three more. The hierarchy grows as N × M.
 
-Bridge separates the two dimensions into independent hierarchies connected by composition:
+The Bridge pattern separates the two dimensions into independent hierarchies connected by composition:
 
 ```
 With Bridge:
-  Shape (holds renderer)        Renderer (interface)
-  ├── Circle  ─────────────────► SVGRenderer
-  ├── Rectangle ───────────────► CanvasRenderer
-  └── Triangle ────────────────► WebGLRenderer
+  UIComponent (holds platform)      Platform (interface)
+  ├── Button  ─────────────────────► DOMPlatform
+  ├── Checkbox ────────────────────► NativePlatform
+  └── Modal   ─────────────────────► SSRPlatform
 
   3 + 3 = 6 classes for the same coverage.
-  Adding a renderer = 1 class. Adding a shape = 1 class.
+  Adding a platform = 1 class. Adding a component = 1 class.
 ```
 
 ### When to Use This Pattern
 
-- You have **two independent dimensions of variation** — a class hierarchy that must vary in two separate directions simultaneously
+- You have **two independent dimensions of variation** — abstraction and implementation must each grow in their own direction
 - You want to avoid a **permanent binding** between abstraction and implementation — either should be selectable at runtime
-- Both abstraction and implementation hierarchies should be extensible independently through subclassing
-- Changes to the implementation should have **no impact on clients** of the abstraction
-- You have a **proliferating class hierarchy** and suspect inheritance is creating the problem
+- **Changes to the implementation** should have no impact on clients of the abstraction
+- You have a **proliferating class hierarchy** where inheritance is the root cause of the explosion
+- You want to **share an implementation** among multiple objects and hide that fact from the client
 
 ### When NOT to Use It
 
-- You have only one dimension of variation — a simpler interface + composition is sufficient
-- The two dimensions never vary independently — if every new shape always pairs with a new renderer, there's no combinatorial explosion to prevent
-- The abstraction and implementation are stable — Bridge adds a layer of indirection for a problem that doesn't exist yet
-- Performance is critical and the extra virtual dispatch indirection is measurable
+- You have only one dimension of variation — a simple interface + delegation is sufficient
+- The two dimensions never vary independently — if every new component always pairs with a new platform, there is no combinatorial explosion to prevent
+- The abstraction and implementation are both stable — Bridge adds a layer of indirection for a problem that does not exist yet
+- Performance is critical and the extra virtual dispatch indirection is measurable in tight loops
 
 ---
 
@@ -70,55 +71,54 @@ With Bridge:
 ### Structure
 
 ```
-Abstraction                          Implementor
-────────────────────────────         ──────────────────────────
-Shape                                <<interface>>
-──────────────────────────────       Renderer
-- renderer: Renderer     ──────────► ──────────────────────────
-──────────────────────────────       + renderCircle(...)
-+ draw(): string    (abstract)       + renderRectangle(...)
-+ withRenderer(r): Shape             + renderLine(...)
-                                     ──────────────────────────
-     △ extends                            △ implements
-     │                           ┌────────┼────────┐
-     │                           │        │        │
- ┌───┴───────────┐         SVGRenderer  Canvas  WebGL
- │               │         Renderer    Renderer Renderer
-Circle         Rectangle
-Triangle
-(RefinedAbstractions)
+    Abstraction                          Implementor
+    ─────────────────────────            ──────────────────────────
+    Shape                                «interface»
+    ─────────────────────────            Renderer
+    # impl: Renderer  ──────────────────► ─────────────────────────
+    ─────────────────────────            + renderCircle(...)
+    + draw(): string  (abstract)         + renderRectangle(...)
+    + withRenderer(r): Shape             + renderLine(...)
+                                         ─────────────────────────
+         △ extends                           △ implements
+         │                            ┌──────┼──────┐
+    ┌────┴─────────┐             SVGRenderer  Canvas  WebGL
+    │              │             Renderer    Renderer Renderer
+  Circle        Rectangle
+  Triangle
+  (RefinedAbstractions)
 ```
 
 ### Participants
 
 | Role | Description |
 |------|-------------|
-| `Renderer` | The Implementor interface — declares primitive drawing operations (`renderCircle`, `renderRectangle`, `renderLine`). Shape depends only on this interface. |
-| `SVGRenderer` | ConcreteImplementor — produces SVG markup strings |
-| `CanvasRenderer` | ConcreteImplementor — emits Canvas 2D API call sequences |
-| `WebGLRenderer` | ConcreteImplementor — emits WebGL vertex buffer draw commands |
-| `Shape` | The Abstraction — holds `renderer: Renderer`, declares abstract `draw()`, exposes `withRenderer()` for runtime swaps |
-| `Circle` | RefinedAbstraction — knows circle geometry, delegates rendering to `renderer.renderCircle()` |
-| `Rectangle` | RefinedAbstraction — knows rectangle geometry, delegates to `renderer.renderRectangle()` |
-| `Triangle` | RefinedAbstraction — knows triangle geometry, decomposes into three `renderer.renderLine()` calls |
+| `Renderer` | The **Implementor** interface — declares primitive drawing operations. Shape depends only on this interface, never on a concrete renderer. |
+| `SVGRenderer` | **ConcreteImplementor** — produces W3C SVG markup strings |
+| `CanvasRenderer` | **ConcreteImplementor** — emits HTML5 Canvas 2D API call sequences |
+| `WebGLRenderer` | **ConcreteImplementor** — emits WebGL vertex-buffer draw commands |
+| `Shape` | The **Abstraction** — holds `renderer: Renderer`, declares abstract `draw()`, exposes `withRenderer()` for runtime swaps |
+| `Circle` | **RefinedAbstraction** — knows circle geometry, delegates rendering to `renderer.renderCircle()` |
+| `Rectangle` | **RefinedAbstraction** — knows rectangle geometry, delegates to `renderer.renderRectangle()` |
+| `Triangle` | **RefinedAbstraction** — knows triangle geometry, decomposes into three `renderer.renderLine()` calls |
 
 ### Collaborations
 
 ```
-Client       Circle          SVGRenderer
-  │              │                  │
-  │  draw()      │                  │
-  │─────────────►│                  │
-  │              │  renderCircle(   │
-  │              │    x, y, radius  │
-  │              │─────────────────►│
-  │              │                  │ produces SVG string
-  │              │◄─────────────────│
-  │◄─────────────│                  │
-  │  "<circle …>"│                  │
+Client         Circle           SVGRenderer
+  │               │                  │
+  │  draw()       │                  │
+  │──────────────►│                  │
+  │               │  renderCircle(   │
+  │               │    x, y, radius  │
+  │               │─────────────────►│
+  │               │                  │ produces SVG string
+  │               │◄─────────────────│
+  │◄──────────────│                  │
+  │  "<circle …>" │                  │
 ```
 
-The abstraction (`Circle`) and implementation (`SVGRenderer`) communicate only through the `Renderer` interface. Neither imports the other's concrete class.
+The Abstraction (`Circle`) and the ConcreteImplementor (`SVGRenderer`) communicate only through the `Renderer` interface. Neither imports the other's concrete class.
 
 ---
 
@@ -143,7 +143,7 @@ abstract class Shape {
   getBackendName(): string { return this.renderer.backendName; }
 }
 
-// Functional variant — the bridge as a function type
+// Functional variant — the Bridge expressed as a function type
 type DrawFn = () => string;
 type ShapeDescriptor = (renderer: Renderer) => DrawFn;
 ```
@@ -151,10 +151,10 @@ type ShapeDescriptor = (renderer: Renderer) => DrawFn;
 ### Type Relationships
 
 - `Renderer` is the **Implementor interface** — the stable contract between the two hierarchies
-- `SVGRenderer`, `CanvasRenderer`, `WebGLRenderer` **implement** `Renderer` (concrete implementations)
-- `Shape` is the **Abstraction** — composes a `Renderer` via its constructor
-- `Circle`, `Rectangle`, `Triangle` **extend** `Shape` (refined abstractions) — they know geometry but not rendering
-- `ShapeDescriptor` is the functional bridge: a function that takes a `Renderer` and returns a `DrawFn`
+- `SVGRenderer`, `CanvasRenderer`, `WebGLRenderer` **implement** `Renderer` (concrete implementations, the right side)
+- `Shape` is the **Abstraction** — composes a `Renderer` via its constructor field
+- `Circle`, `Rectangle`, `Triangle` **extend** `Shape` (RefinedAbstractions) — they know geometry but not rendering
+- `ShapeDescriptor` is the functional bridge: a function `(renderer: Renderer) => DrawFn` that makes the dependency explicit in the type
 
 ---
 
@@ -170,9 +170,9 @@ const canvas = new CanvasRenderer();
 // 2. Instantiate a shape bound to a renderer (abstraction + implementation connected)
 const circle = new Circle(svg, 100, 100, 50);
 circle.draw();
-// → '<circle cx="100" cy="100" r="50" fill="none" stroke="black"/>'
+// → '<circle cx="100" cy="100" r="50" fill="none" stroke="black" stroke-width="2"/>'
 
-// 3. Same shape, different renderer — no shape code changes
+// 3. Same shape, different renderer — no Shape code changes
 const canvasCircle = circle.withRenderer(canvas);
 canvasCircle.draw();
 // → 'ctx.beginPath(); ctx.arc(100, 100, 50, 0, Math.PI * 2); ctx.stroke()'
@@ -183,7 +183,7 @@ rect.draw(); // → '<rect x="20" y="20" width="200" height="100" .../>'
 
 // 5. Functional variant — no classes needed
 const drawCircle = createShape('circle', svg, 100, 100, 50);
-drawCircle(); // → same SVG string as circle.draw()
+drawCircle(); // → same SVG string
 
 // 6. ShapeDescriptor — maximum decoupling
 const myCircle: ShapeDescriptor = circleDescriptor(100, 100, 50);
@@ -194,50 +194,45 @@ myCircle(webgl)();  // → WebGL output
 
 ### Extension Points
 
-Adding a new renderer (e.g., PDF):
+Adding a new renderer (e.g., PDF) — zero changes to any Shape:
 
 ```typescript
 class PDFRenderer implements Renderer {
   readonly backendName = 'PDF';
-
-  renderCircle(x, y, radius) { return `pdf.circle(${x},${y},${radius})`; }
-  renderRectangle(x, y, w, h) { return `pdf.rect(${x},${y},${w},${h})`; }
-  renderLine(x1, y1, x2, y2) { return `pdf.line(${x1},${y1},${x2},${y2})`; }
+  renderCircle(x: number, y: number, radius: number): string {
+    return `pdf.drawCircle(${x}, ${y}, ${radius})`;
+  }
+  renderRectangle(x: number, y: number, w: number, h: number): string {
+    return `pdf.drawRect(${x}, ${y}, ${w}, ${h})`;
+  }
+  renderLine(x1: number, y1: number, x2: number, y2: number): string {
+    return `pdf.drawLine(${x1}, ${y1}, ${x2}, ${y2})`;
+  }
 }
 
-// Immediately works with all existing shapes — zero Shape code changes
 const pdf = new PDFRenderer();
-new Circle(pdf, 100, 100, 50).draw();
+new Circle(pdf, 100, 100, 50).draw();    // works immediately
 new Rectangle(pdf, 0, 0, 200, 100).draw();
 new Triangle(pdf, 0, 0, 100, 0, 50, 100).draw();
 ```
 
-Adding a new shape (e.g., Polygon):
+Adding a new shape (e.g., Polygon) — zero changes to any Renderer:
 
 ```typescript
 class Polygon extends Shape {
   constructor(renderer: Renderer, private readonly points: [number, number][]) {
     super(renderer);
   }
-
   draw(): string {
-    const lines: string[] = [];
-    for (let i = 0; i < this.points.length; i++) {
-      const [x1, y1] = this.points[i];
-      const [x2, y2] = this.points[(i + 1) % this.points.length];
-      lines.push(this.renderer.renderLine(x1, y1, x2, y2));
-    }
-    return lines.join('\n');
+    return this.points.map((p, i) => {
+      const next = this.points[(i + 1) % this.points.length];
+      return this.renderer.renderLine(p[0], p[1], next[0], next[1]);
+    }).join('\n');
   }
-
   withRenderer(renderer: Renderer): Polygon {
     return new Polygon(renderer, this.points);
   }
 }
-
-// Immediately works with all existing renderers — zero Renderer code changes
-new Polygon(svg, [[0,0],[100,0],[100,100],[0,100]]).draw();
-new Polygon(canvas, [[0,0],[100,0],[100,100],[0,100]]).draw();
 ```
 
 ---
@@ -248,51 +243,50 @@ new Polygon(canvas, [[0,0],[100,0],[100,100],[0,100]]).draw();
 
 From GoF (Bridge, pp. 151–161):
 
-1. **Decoupling interface and implementation.** Neither imports the other's concrete class. The abstraction can switch implementations at runtime (`withRenderer()`). Clients are shielded from implementation changes entirely.
-2. **Improved extensibility.** Both hierarchies extend independently. Adding a renderer requires one class; adding a shape requires one class. The N+M growth replaces N×M.
-3. **Hiding implementation details from clients.** Clients only call `shape.draw()`. They never see SVG elements, Canvas API calls, or WebGL buffers — those are hidden behind the Renderer abstraction.
-4. **One more layer of indirection.** Bridge introduces an extra virtual dispatch. For most rendering scenarios this is negligible, but in tight animation loops (60fps, thousands of draw calls) the overhead can add up. Profile before optimizing.
-5. **Complexity for simple cases.** If you truly only have one shape and one renderer today, Bridge is over-engineering. The pattern pays off when both dimensions grow.
+1. **Decoupling interface and implementation.** An implementation is not permanently bound to an interface. The implementation of an abstraction can be configured at run-time. It is even possible for an object to change its implementation at run-time. Decoupling Abstraction and Implementor also eliminates compile-time dependencies on the implementation.
+2. **Improved extensibility.** You can extend the Abstraction and Implementor hierarchies independently. The N+M class count replaces N×M — each new class only touches one hierarchy.
+3. **Hiding implementation details from clients.** You can shield clients from implementation details — the Implementor object can be created and destroyed in `Abstraction`'s constructor, or a default can be set automatically. Clients see only `draw()`, never the rendering internals.
+4. **One more layer of indirection.** The extra virtual dispatch is negligible for most rendering scenarios. In tight loops (60fps, thousands of draw calls) the indirection may become measurable — profile before optimizing.
+5. **Complexity for simple cases.** If you truly have only one shape type or one rendering target today, Bridge is over-engineering. The pattern pays for itself when both dimensions grow independently.
 
 ### Bridge vs. Adapter — A Common Confusion
 
-Both patterns involve an interface that mediates between two types, but their *intent* and *timing* differ:
+Both patterns involve an interface that mediates between two types, but their intent and timing differ fundamentally:
 
 | Dimension | Bridge | Adapter |
 |-----------|--------|---------|
-| Intent | Make two hierarchies vary independently (designed upfront) | Make an incompatible interface work (retrofitted) |
-| Timing | Designed from the start with variation in mind | Applied after the fact to fix a mismatch |
-| Metaphor | Two rails of a bridge — independent but connected | A socket adapter — forced fit between two incompatible plugs |
-| Analogy | Shape rendering with pluggable backends | Wrapping a legacy API to match a modern interface |
+| Intent | Make two hierarchies vary independently (designed upfront) | Make an incompatible interface work (retrofitted after the fact) |
+| Timing | Designed from the start with variation in mind | Applied to fix an existing mismatch |
+| Metaphor | Two rails connected by a bridge — independent but linked | A socket adapter — forced fit between incompatible plugs |
 
 ### TypeScript-Specific Considerations
 
-- **Abstract class vs. interface for Abstraction**: `Shape` is an abstract class (not an interface) because it carries state (`renderer`) and shared behavior (`getBackendName()`). The `Renderer` side is an interface because ConcreteImplementors need no shared state.
-- **`withRenderer()` returns `Shape`**: Typing the return as the concrete subtype (e.g., `Circle`) would be more precise but requires covariant return types. Returning `Shape` is simpler and sufficient for the pattern.
-- **Functional variant as `ShapeDescriptor`**: The type `(renderer: Renderer) => DrawFn` is the functional expression of the Bridge — it makes the dependency on `Renderer` explicit in the type signature, and the composition happens at function application time rather than at `new` time.
-- **Readonly on renderer field**: Declaring `protected readonly renderer` prevents subclasses from reassigning the renderer field directly — mutations go through `withRenderer()` which returns a new instance (immutability-friendly).
+- **Abstract class vs. interface for Abstraction**: `Shape` is an abstract class (not an interface) because it carries state (`renderer`) and shared non-abstract behavior (`getBackendName()`). The Implementor side uses an interface because ConcreteImplementors need no shared state.
+- **`withRenderer()` immutability**: Returning a new instance rather than mutating `this.renderer` keeps the pattern immutability-friendly and avoids aliasing bugs when multiple clients hold the same shape reference.
+- **`ShapeDescriptor` type**: `(renderer: Renderer) => DrawFn` is the functional expression of the Bridge — the dependency on `Renderer` is explicit in the type, and the composition happens at function application time rather than at `new` time.
+- **`readonly` on renderer field**: `protected readonly renderer` prevents subclasses from reassigning the backend directly — mutations go through `withRenderer()`, keeping intent explicit.
 
 ### Real-World Usage in the Wild
 
-- **Java AWT/Swing**: `java.awt.Component` (Abstraction) delegates rendering to a `ComponentPeer` (Implementor). Each platform (Windows, macOS, Linux) has a concrete peer. The component hierarchy and platform hierarchy vary independently — this is textbook Bridge.
-- **JDBC**: `java.sql.Connection`, `Statement`, `ResultSet` are the abstraction. Each database vendor (MySQL, PostgreSQL, Oracle) ships a JDBC driver that implements the interfaces. Application code never changes when switching databases.
-- **Three.js / WebGL abstraction layers**: Libraries like Three.js define a `Material`/`Geometry` abstraction (shapes you can reason about) on top of a renderer (`WebGLRenderer`, `SVGRenderer`). The same scene graph renders to different targets by swapping the renderer — Bridge at scale.
-- **React's reconciler**: React separates the reconciler (component tree diffing — the abstraction) from the renderer (DOM, React Native, test renderer — the implementation). `ReactDOM.render()` and `ReactNative.render()` share the reconciler via the Bridge; adding a new target (e.g., `react-pdf`) requires only a new renderer.
-- **Winston / Pino logging**: A logger (abstraction: log at level, with metadata) is bridged to transports (implementation: write to console, file, HTTP, Elasticsearch). Adding a new transport doesn't touch the logger API; adding a new log level doesn't touch the transports.
+- **Java AWT/Swing**: `java.awt.Component` (Abstraction) delegates rendering to `ComponentPeer` (Implementor). Each platform (Windows, macOS, Linux) ships a concrete peer. Component hierarchy and platform hierarchy vary independently — textbook Bridge.
+- **JDBC**: `Connection`, `Statement`, `ResultSet` are the abstraction; each database vendor ships a JDBC driver as the implementation. Application code never changes when switching databases.
+- **React reconciler**: React separates the reconciler (component tree diffing — Abstraction) from the renderer (DOM, React Native, test renderer — Implementor). Adding `react-pdf` as a new renderer requires only implementing the renderer interface; the reconciler is untouched.
+- **Three.js**: Defines a `Scene`/`Mesh` abstraction on top of `WebGLRenderer` and `SVGRenderer`. The same scene graph renders to different targets by swapping the renderer.
+- **Winston / Pino logging**: A logger (abstraction: log at level, with metadata) is bridged to transports (implementation: console, file, HTTP). Adding a new transport doesn't touch the logger API.
 
 ### Related Patterns
 
 | Pattern | Relationship | Notes |
 |---------|-------------|-------|
 | Adapter | Similar structure, different intent | Adapter makes incompatible interfaces work after the fact. Bridge designs for independent variation from the start. |
-| Abstract Factory | Complement | An Abstract Factory can create and configure a Bridge: the factory produces the correct Implementor for the current platform, injecting it into the Abstraction. |
-| Strategy | Similar composition | Both use composition to delegate behavior. Bridge delegates *platform-specific* implementation; Strategy delegates *interchangeable algorithms*. Bridge has two class hierarchies; Strategy typically has one. |
-| Decorator | Complement | Decorator adds responsibilities to a Shape without changing its interface. Bridge changes the rendering backend without changing the Shape's draw interface. They can be combined: decorate a Shape, then render via Bridge. |
+| Abstract Factory | Complement — often used with | An Abstract Factory can create and configure a Bridge: the factory produces the correct Implementor for the current platform, injecting it into the Abstraction. |
+| Strategy | Similar composition | Both use composition to delegate behavior. Bridge delegates platform-specific implementation; Strategy delegates interchangeable algorithms. Bridge has two class hierarchies; Strategy typically has one. |
+| Decorator | Complement | Decorator adds responsibilities to a Shape without changing its interface. Bridge changes the rendering backend without changing the Shape's `draw()` interface. They compose cleanly. |
 | Template Method | Contrast | Template Method uses inheritance to fix the algorithm skeleton and vary steps. Bridge uses composition to vary the entire implementation. Prefer Bridge when both the abstraction and implementation change frequently. |
 
 ### Key Design Insights
 
-1. **The Bridge is the `renderer` field.** Everything else — the abstract base class, the concrete shapes, the concrete renderers — is scaffolding around that one composition relationship.
-2. **The Renderer interface is intentionally primitive.** It expresses what the *platform* can do (`renderCircle`), not what *shapes* want to do. The RefinedAbstractions map shape geometry onto platform primitives — that mapping is the Abstraction's job.
-3. **N+M vs N×M is the value proposition.** In a 3×3 scenario the gain is modest (6 vs 9). At 5 shapes × 6 renderers it's 11 vs 30. At 10 × 10 it's 20 vs 100. The pattern's value compounds with the number of variants.
-4. **Common mistake — one-sided variation**: If you only need multiple renderers for a single shape type, you don't need Bridge — you need Strategy (swap the rendering algorithm). Bridge is warranted when *both* sides grow independently. Misapplying Bridge to a single-dimension variation adds indirection with no benefit.
+1. **The Bridge is the `renderer` field.** Everything else — the abstract base class, the concrete shapes, the concrete renderers — is scaffolding around that one composition relationship. The field is the pattern.
+2. **The Implementor interface is intentionally primitive.** It expresses what the *platform* can do (`renderCircle`), not what *shapes* want to do. The RefinedAbstractions map shape geometry onto platform primitives — that mapping is the Abstraction's entire job.
+3. **N+M vs N×M compounds with scale.** In a 3×3 scenario the gain is modest (6 vs 9). At 5×6 it is 11 vs 30. At 10×10 it is 20 vs 100. The pattern's value is proportional to the product of both dimension sizes.
+4. **Common mistake — single-dimension variation**: If only the renderer varies but shapes are fixed, Strategy is the right pattern. If only shapes vary but the renderer is fixed, plain polymorphism suffices. Bridge is warranted only when *both* sides grow independently.

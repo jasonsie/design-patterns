@@ -453,5 +453,12 @@ async function demo(): Promise<void> {
   console.log('═══════════════════════════════════════════════════════');
 }
 
-// Run the demo when executed directly
-demo().catch(console.error);
+// Run the demo only when this file is executed directly (not when imported)
+const isMain =
+  typeof process !== 'undefined' &&
+  process.argv[1] !== undefined &&
+  new URL(import.meta.url).pathname === process.argv[1];
+
+if (isMain) {
+  demo().catch(console.error);
+}

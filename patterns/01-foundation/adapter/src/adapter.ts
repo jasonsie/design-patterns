@@ -594,4 +594,9 @@ async function demo(): Promise<void> {
   console.log('═══════════════════════════════════════════════════════');
 }
 
-demo().catch(console.error);
+// Guard: only run the demo when this file is executed directly (not when imported by tests).
+// Using import.meta.url vs process.argv[1] is the ESM equivalent of Python's if __name__ == '__main__'.
+const isMain = process.argv[1]?.endsWith('adapter.ts') || process.argv[1]?.endsWith('adapter.js');
+if (isMain) {
+  demo().catch(console.error);
+}

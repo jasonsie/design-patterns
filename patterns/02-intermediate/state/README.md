@@ -240,13 +240,11 @@ Only `EstablishedState.close()` changes (the single state that transitions to `T
 
 ### Consequences (Trade-offs)
 
-From GoF (State, pp. 305–314):
+From GoF "State" section:
 
-1. **Localizes state-specific behavior.** Each state object contains all the behavior for one mode. New behavior for a state goes in one place — not scattered across branches in every method.
-2. **Makes state transitions explicit.** Transitions are named moves between objects (`conn.setState(new EstablishedState())`), not implicit flag flips (`this.state = 'established'`). This makes the state machine readable and auditable.
-3. **State objects can be shared.** If a ConcreteState has no instance-level mutable state, many Contexts can share a single instance (Flyweight). A single `ClosedState` instance can serve all connections — reduces allocation for high-throughput systems.
-4. **Increases number of classes.** Each state is a class. For 3 states × 4 operations, that's 12 method bodies distributed across 3 classes. For 2 states × 1 operation, a boolean is clearer.
-5. **Context and ConcreteState are coupled.** States call `conn.setState()` — they depend on the Context's public API. This is intentional (Context is the coordinator) but worth noting: State and Context are tightly coupled by design.
+1. **Localizes state-specific behavior and partitions behavior for different states.** The State pattern puts all behavior associated with a particular state into one object. Because all state-specific code lives in a State subclass, new states and transitions can be added easily by defining new subclasses. An alternative is to use data values to define internal states and have Context operations check the data explicitly. But then we'd have identical conditional statements scattered throughout Context's implementation. Adding a new state could require changing several operations, which complicates maintenance.
+2. **It makes state transitions explicit.** When an object defines its current state solely in terms of internal data values, its state transitions have no explicit representation; they only show up as assignments to some variables. Introducing separate objects for different states makes the transitions more explicit. Also, State objects can protect the Context from inconsistent internal states, because state transitions are atomic from the Context's perspective — they happen by rebinding one variable (the Context's State object pointer), not several.
+3. **State objects can be shared.** If State objects have no instance variables — that is, the state they represent is encoded entirely in their type — then Contexts can share a State object. When states are shared this way, they are essentially flyweights (see Flyweight, 195) with no intrinsic state, only behavior.
 
 ### State vs. Strategy — The Key Distinction
 

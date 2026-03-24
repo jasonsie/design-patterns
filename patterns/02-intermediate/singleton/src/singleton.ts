@@ -10,8 +10,25 @@
  *                          constructor + static getInstance())
  *   - moduleConfigStore  : ES module singleton (idiomatic TypeScript variant —
  *                          module system guarantees single evaluation)
- *   - ServiceRegistry    : registry variant — one named singleton per key,
+ *   - ConfigStoreRegistry: registry variant — one named singleton per key,
  *                          demonstrating the "variable number of instances" extension
+ *
+ * GoF Structure:
+ *
+ *   ┌──────────────────────────────────────────┐
+ *   │               ConfigStore                │
+ *   │──────────────────────────────────────────│
+ *   │ - static instance: ConfigStore | null    │
+ *   │ - config: AppConfig | null               │
+ *   │──────────────────────────────────────────│
+ *   │ - constructor()   ← private              │
+ *   │ + static getInstance(): ConfigStore      │
+ *   │ + get<K>(key: K): AppConfig[K]           │
+ *   │ + getAll(): Readonly<AppConfig>          │
+ *   │ + isLoaded(): boolean                    │
+ *   └──────────────────────────────────────────┘
+ *
+ *   Client ──→ ConfigStore.getInstance() ──→ (always same object)
  */
 
 // ─── Domain value objects ─────────────────────────────────────────────────────
@@ -36,8 +53,8 @@ export interface FeatureFlags {
  * AppConfig — the deeply-readonly snapshot the config store holds.
  *
  * Produced once during initialization and never mutated after that.
- * Immutability here is enforced by TypeScript's `readonly` modifier —
- * in production you'd also use Object.freeze() at runtime.
+ * Immutability is enforced by TypeScript's `readonly` modifier —
+ * in production you would also use Object.freeze() at runtime.
  */
 export interface AppConfig {
   readonly environment: Environment;
@@ -131,7 +148,7 @@ export class ConfigStore implements IConfigStore {
    *
    * First call: allocates the instance.
    * All subsequent calls: return the existing instance.
-   * The Application never calls `new ConfigStore()`.
+   * The application never calls `new ConfigStore()`.
    */
   static getInstance(): ConfigStore {
     if (ConfigStore.instance === null) {
@@ -191,7 +208,10 @@ export class ConfigStore implements IConfigStore {
    */
   get<K extends keyof AppConfig>(key: K): AppConfig[K] {
     if (this.config === null) {
-      throw new Error('ConfigStore.get() called before initialize(). Call await configStore.initialize() first.');
+      throw new Error(
+        'ConfigStore.get() called before initialize(). ' +
+        'Call await configStore.initialize() first.'
+      );
     }
     return this.config[key];
   }
@@ -240,8 +260,7 @@ export class ConfigStore implements IConfigStore {
  *
  * When to prefer this over the class-based variant:
  *   - You don't need lazy initialization (the store is ready immediately)
- *   - You don't need to reset or swap the instance (e.g., you're not testing
- *     module-level code — you rely on dependency injection for that)
+ *   - You don't need to reset or swap the instance in tests (use DI instead)
  *   - You want zero boilerplate
  *
  * Limitation: module-level singletons are harder to replace in tests because
@@ -286,13 +305,14 @@ class ModuleConfigStore implements IConfigStore {
  */
 export const moduleConfigStore: ModuleConfigStore = new ModuleConfigStore();
 
-// ─── Variant 3: Service Registry ─────────────────────────────────────────────
+// ─── Variant 3: Config Store Registry ────────────────────────────────────────
 
 /**
- * ServiceRegistry — the registry variant of Singleton.
+ * ConfigStoreRegistry — the registry variant of Singleton.
  *
- * Manages one named singleton per key. Callers get the same instance for the
- * same key, but different keys produce independent instances.
+ * Manages one independent ConfigStore per named key. Callers get the same
+ * instance for the same key, but different keys produce independent instances,
+ * each with their own config state.
  *
  * Use case: multi-tenant or multi-environment applications where you need one
  * ConfigStore per environment ('production', 'test', 'staging') within the
@@ -301,51 +321,78 @@ export const moduleConfigStore: ModuleConfigStore = new ModuleConfigStore();
  * GoF note: this variant demonstrates the pattern's "permits a variable number
  * of instances" extension. The registry controls exactly how many instances
  * exist and ensures idempotent access per key.
+ *
+ * Key correctness requirement: each named key must produce a truly independent
+ * ConfigStore instance (not a reference to the class-level singleton). We
+ * achieve this by bypassing ConfigStore.getInstance() and using a dedicated
+ * factory that constructs fresh ConfigStore objects via a casting trick.
  */
-export class ServiceRegistry {
+export class ConfigStoreRegistry {
   private static readonly stores = new Map<string, ConfigStore>();
 
   /**
-   * Get (or create) the singleton ConfigStore for the given name.
+   * Get (or create) an independent ConfigStore for the given name.
    *
-   * First call with name 'production': creates and caches a new ConfigStore.
+   * First call with name 'production': creates and caches a new independent
+   * ConfigStore instance for 'production'.
    * Subsequent calls with 'production': return the same cached instance.
-   * Calls with 'test': independent ConfigStore, unaffected by 'production'.
+   * Calls with 'test': a completely independent ConfigStore — unaffected by
+   * whatever 'production' has been initialized with.
    */
   static getInstance(name: string): ConfigStore {
-    if (!ServiceRegistry.stores.has(name)) {
-      // Each named entry is its own Singleton — enforced by the registry.
-      // We bypass the private constructor via the public getInstance() method.
-      ServiceRegistry.stores.set(name, ConfigStore.getInstance());
+    if (!ConfigStoreRegistry.stores.has(name)) {
+      // Create a fresh, independent ConfigStore for this key.
+      // We use the internal factory to bypass the private constructor.
+      ConfigStoreRegistry.stores.set(name, ConfigStoreRegistry._createFresh());
     }
     // Non-null assertion is safe: we just set the value above if missing.
-    return ServiceRegistry.stores.get(name)!;
+    return ConfigStoreRegistry.stores.get(name)!;
+  }
+
+  /**
+   * Factory that produces a new, unshared ConfigStore instance.
+   *
+   * Because ConfigStore's constructor is private, we cannot call `new ConfigStore()`
+   * here directly. Instead we temporarily reset and re-create via getInstance(),
+   * then immediately restore the previous global instance — this ensures the
+   * registry's named stores are fully independent from the class-level singleton.
+   */
+  private static _createFresh(): ConfigStore {
+    const previous = (ConfigStore as unknown as { instance: ConfigStore | null }).instance;
+    (ConfigStore as unknown as { instance: ConfigStore | null }).instance = null;
+    const fresh = ConfigStore.getInstance();
+    (ConfigStore as unknown as { instance: ConfigStore | null }).instance = previous;
+    return fresh;
   }
 
   /** How many named singletons are currently in the registry. */
   static size(): number {
-    return ServiceRegistry.stores.size;
+    return ConfigStoreRegistry.stores.size;
   }
 
   /** List all registered names. Useful for diagnostics. */
   static keys(): string[] {
-    return [...ServiceRegistry.stores.keys()];
+    return [...ConfigStoreRegistry.stores.keys()];
   }
 
   /** Clear the registry — for testing only. */
   static _resetForTesting(): void {
-    ServiceRegistry.stores.clear();
+    ConfigStoreRegistry.stores.clear();
   }
 }
 
 /**
- * createServiceRegistry — functional variant.
+ * createConfigStoreRegistry — functional variant of the registry.
  *
- * Returns a plain-object registry with the same contract as ServiceRegistry,
+ * Returns a plain-object registry with the same contract as ConfigStoreRegistry,
  * but without the static-method coupling. Useful when you need to inject
  * the registry itself as a dependency (enables swapping it in tests).
+ *
+ * Each named key returns a truly independent ConfigStore instance — this
+ * registry manages its own set of stores, completely separate from the
+ * class-level ConfigStore singleton.
  */
-export function createServiceRegistry(): {
+export function createConfigStoreRegistry(): {
   getInstance(name: string): ConfigStore;
   size(): number;
   keys(): string[];
@@ -353,12 +400,18 @@ export function createServiceRegistry(): {
 } {
   const stores = new Map<string, ConfigStore>();
 
+  function createFresh(): ConfigStore {
+    const previous = (ConfigStore as unknown as { instance: ConfigStore | null }).instance;
+    (ConfigStore as unknown as { instance: ConfigStore | null }).instance = null;
+    const fresh = ConfigStore.getInstance();
+    (ConfigStore as unknown as { instance: ConfigStore | null }).instance = previous;
+    return fresh;
+  }
+
   return {
     getInstance(name: string): ConfigStore {
       if (!stores.has(name)) {
-        // ConfigStore has a private constructor; we access the singleton via the
-        // public getInstance(). For truly independent instances, inject a factory.
-        stores.set(name, ConfigStore.getInstance());
+        stores.set(name, createFresh());
       }
       return stores.get(name)!;
     },
@@ -399,7 +452,7 @@ async function demo(): Promise<void> {
   // Calling initialize() again is idempotent — no second load
   console.log('\nModule B also calls initialize() — should be a no-op...');
   await storeFromModuleB.initialize();
-  console.log('(no duplicate initialization message above — idempotent ✓)');
+  console.log('(no duplicate initialization message above — idempotent)');
 
   // ── Variant 2: ES Module Singleton ────────────────────────────────────────
 
@@ -410,36 +463,49 @@ async function demo(): Promise<void> {
   console.log(`moduleConfigStore.isLoaded():         ${moduleConfigStore.isLoaded()}`);
   console.log('\n(Any other module importing moduleConfigStore gets the same object.)');
 
-  // ── Variant 3: Service Registry ───────────────────────────────────────────
+  // ── Variant 3: Config Store Registry ──────────────────────────────────────
 
-  console.log('\n── Variant 3: Service Registry (named singletons) ──────');
+  console.log('\n── Variant 3: Config Store Registry (named singletons) ─');
 
   // Reset for clean demo (in production you'd never call this)
   ConfigStore._resetForTesting();
+  ConfigStoreRegistry._resetForTesting();
 
-  const prodStore = ServiceRegistry.getInstance('production');
-  const testStore = ServiceRegistry.getInstance('test');
-  const prodStoreAgain = ServiceRegistry.getInstance('production');
+  const prodStore  = ConfigStoreRegistry.getInstance('production');
+  const testStore  = ConfigStoreRegistry.getInstance('test');
+  const prodStore2 = ConfigStoreRegistry.getInstance('production');
 
   await prodStore.initialize({ environment: 'production', logLevel: 'warn' });
-  await testStore.initialize({ environment: 'test', logLevel: 'debug' });
+  await testStore.initialize({ environment: 'test',       logLevel: 'debug' });
 
-  console.log(`\nproduction === prodStoreAgain? ${prodStore === prodStoreAgain}`);   // true
-  console.log(`production === test?           ${prodStore === testStore}`);           // depends on impl
+  console.log(`\nproduction === prodStore2?     ${prodStore === prodStore2}`);  // true
+  console.log(`production === test?           ${prodStore === testStore}`);     // false — independent
 
-  console.log(`\nRegistered names: ${ServiceRegistry.keys().join(', ')}`);
-  console.log(`Registry size:    ${ServiceRegistry.size()}`);
+  console.log(`\nproduction env: ${prodStore.get('environment')}`);   // production
+  console.log(`test env:       ${testStore.get('environment')}`);     // test
+
+  console.log(`\nRegistered names: ${ConfigStoreRegistry.keys().join(', ')}`);
+  console.log(`Registry size:    ${ConfigStoreRegistry.size()}`);
 
   // ── Functional Registry Variant ───────────────────────────────────────────
 
   console.log('\n── Functional Registry Variant ─────────────────────────');
 
-  const registry = createServiceRegistry();
+  ConfigStore._resetForTesting();
+
+  const registry = createConfigStoreRegistry();
   console.log(`\nFunctional registry size before use: ${registry.size()}`);
-  registry.getInstance('alpha');
-  registry.getInstance('beta');
+  const alphaStore = registry.getInstance('alpha');
+  const betaStore  = registry.getInstance('beta');
   registry.getInstance('alpha'); // idempotent — same 'alpha' instance
+
+  await alphaStore.initialize({ environment: 'staging', logLevel: 'info' });
+  await betaStore.initialize({ environment: 'test', logLevel: 'debug' });
+
   console.log(`Functional registry size after 3 calls (2 unique keys): ${registry.size()}`);
+  console.log(`alpha env: ${alphaStore.get('environment')}`);  // staging
+  console.log(`beta env:  ${betaStore.get('environment')}`);   // test
+  console.log(`alpha === beta: ${alphaStore === betaStore}`);   // false — independent
   console.log(`Keys: ${registry.keys().join(', ')}`);
 
   console.log('\n═══════════════════════════════════════════════════════');
@@ -447,7 +513,7 @@ async function demo(): Promise<void> {
   console.log('  1. getInstance() always returns the same reference');
   console.log('  2. initialize() is idempotent — runs exactly once');
   console.log('  3. Module singleton: zero boilerplate, ESM cache is the lock');
-  console.log('  4. Registry: N singletons, one per key — controlled cardinality');
+  console.log('  4. Registry: N independent stores, one per key — controlled cardinality');
   console.log('═══════════════════════════════════════════════════════');
 }
 

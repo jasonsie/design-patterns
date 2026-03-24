@@ -263,7 +263,103 @@ describe('Abstract Factory: individual product behavior — each concrete produc
   });
 });
 
-// ─── Test 4: Functional Variant — createUIFactory() ──────────────────────────
+// ─── Test 4: Extensibility — adding a new platform without changing existing code ──
+
+describe('Abstract Factory: extensibility — new factory satisfies interface without modifying existing code', () => {
+  // Simulate adding a "Web" (browser DOM) platform as a new product family.
+  // No existing file changes are needed — just implement the interfaces.
+
+  class WebButton implements Button {
+    readonly os: OS = 'linux'; // reuse existing discriminant; in real code you'd extend OS
+    render(): string { return '<button class="btn">Web Button</button>'; }
+    onClick(): string {
+      const msg = '[Web] HTMLButtonElement click event dispatched';
+      return msg;
+    }
+  }
+
+  class WebTextField implements TextField {
+    readonly os: OS = 'linux';
+    private value = '';
+    render(): string { return `<input type="text" value="${this.value}" />`; }
+    onInput(v: string): void { this.value = v; }
+    getValue(): string { return this.value; }
+  }
+
+  class WebDialog implements Dialog {
+    readonly os: OS = 'linux';
+    private open_ = false;
+    private title_ = '';
+    private message_ = '';
+    render(): string {
+      if (!this.open_) return '<dialog hidden></dialog>';
+      return `<dialog open><h2>${this.title_}</h2><p>${this.message_}</p></dialog>`;
+    }
+    open(title: string, message: string): void {
+      this.title_ = title; this.message_ = message; this.open_ = true;
+    }
+    close(): void { this.open_ = false; }
+    isOpen(): boolean { return this.open_; }
+  }
+
+  // The "new" factory — plain object literal satisfies UIComponentFactory
+  const webFactory: UIComponentFactory = {
+    targetOS: 'linux',
+    createButton:    () => new WebButton(),
+    createTextField: () => new WebTextField(),
+    createDialog:    () => new WebDialog(),
+  };
+
+  it('new WebFactory satisfies UIComponentFactory without modifying existing code', () => {
+    // The factory interface check is structural — no imports of concrete classes needed
+    expect(webFactory.targetOS).toBeDefined();
+    expect(typeof webFactory.createButton).toBe('function');
+    expect(typeof webFactory.createTextField).toBe('function');
+    expect(typeof webFactory.createDialog).toBe('function');
+  });
+
+  it('Application accepts the new WebFactory via the same constructor', () => {
+    const app = new Application(webFactory);
+    // Application works identically — it depends on the interface, not the class
+    expect(() => app.buildUI()).not.toThrow();
+  });
+
+  it('WebFactory products fulfill the AbstractProduct contracts', () => {
+    const btn = webFactory.createButton();
+    const tf  = webFactory.createTextField();
+    const dlg = webFactory.createDialog();
+
+    expect(typeof btn.render()).toBe('string');
+    expect(typeof btn.onClick()).toBe('string');
+
+    tf.onInput('test');
+    expect(tf.getValue()).toBe('test');
+
+    expect(dlg.isOpen()).toBe(false);
+    dlg.open('Title', 'Msg');
+    expect(dlg.isOpen()).toBe(true);
+    dlg.close();
+    expect(dlg.isOpen()).toBe(false);
+  });
+
+  it('WebFactory is interchangeable with all other factories in Application', () => {
+    // All factories produce an Application with the same method surface
+    const factories: UIComponentFactory[] = [
+      new MacOSUIFactory(),
+      new WindowsUIFactory(),
+      new LinuxUIFactory(),
+      webFactory,
+    ];
+
+    for (const f of factories) {
+      const app = new Application(f);
+      expect(() => app.submitForm('Alan Turing')).not.toThrow();
+      expect(app.getTextField().getValue()).toBe('Alan Turing');
+    }
+  });
+});
+
+// ─── Test 5: Functional Variant — createUIFactory() ──────────────────────────
 
 describe('Abstract Factory: functional variant — createUIFactory(os) returns correct family', () => {
   it('createUIFactory("macos") returns a factory producing macos products', () => {

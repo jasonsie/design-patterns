@@ -8,3 +8,4 @@
 export { FetchAdapter } from './fetch.adapter.js';
 export { AxiosLegacyAdapter } from './axios-legacy.adapter.js';
 export { AxiosNativeClient } from './axios-native.client.js';
+export { KyLikeAdapter, createKyInstance } from './ky-like.adapter.js';
